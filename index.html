@@ -2086,11 +2086,15 @@
         }
         .phone-device-wallet-bank-amount {
             flex: 0 0 auto;
+            min-width: 0;
             font-size: 18px;
             line-height: 1.1;
             font-weight: 800;
             color: #2f241d;
             text-align: right;
+            white-space: nowrap;
+            word-break: keep-all;
+            font-variant-numeric: tabular-nums;
         }
         .phone-device-wallet-bank-meta {
             margin-top: 10px;
@@ -11303,10 +11307,29 @@
             }
         }
 
+        function getFirstDefinedValue(...values) {
+            for (const value of values) {
+                if (value !== undefined && value !== null && value !== '') {
+                    return value;
+                }
+            }
+            return undefined;
+        }
+
         function normalizeWalletMoney(value = 0) {
-            const numeric = typeof value === 'string'
-                ? Number(value.replace(/[^\d.-]/g, ''))
-                : Number(value);
+            let normalizedValue = value;
+            if (typeof normalizedValue === 'string') {
+                normalizedValue = normalizedValue
+                    .replace(/[，]/g, ',')
+                    .replace(/[．]/g, '.')
+                    .replace(/[－–—]/g, '-')
+                    .replace(/[＋]/g, '+')
+                    .replace(/[０-９]/g, char => String.fromCharCode(char.charCodeAt(0) - 65248));
+            }
+
+            const numeric = typeof normalizedValue === 'string'
+                ? Number(normalizedValue.replace(/[^\d.,+-]/g, '').replace(/,/g, ''))
+                : Number(normalizedValue);
             if (!Number.isFinite(numeric)) return 0;
             return Math.round(numeric * 100) / 100;
         }
@@ -18879,7 +18902,7 @@
             const bankName = clampStoredText(card.bankName || card.name || card.bank || '', 40);
             if (!bankName) return null;
 
-            const balance = clampWalletBalance(card.balance || card.amount || 0);
+            const balance = clampWalletBalance(getFirstDefinedValue(card.balance, card.amount, card.money, card.value, 0));
             const cardType = clampStoredText(card.cardType || card.type || '', 20) || '储蓄卡';
             const tailNumber = String(card.tailNumber || card.lastDigits || card.tail || '').replace(/\D/g, '').slice(-4);
             const note = clampStoredText(card.note || card.usage || card.remark || '', 50);
@@ -18899,7 +18922,7 @@
 
             const title = clampStoredText(item.title || item.label || item.name || '', 40);
             const text = clampStoredText(item.text || item.description || item.desc || item.note || '', 80);
-            const amount = normalizeWalletMoney(item.amount || item.value || 0);
+            const amount = normalizeWalletMoney(getFirstDefinedValue(item.amount, item.value, item.money, 0));
             const createdAt = Number(item.createdAt) || Number(item.timestamp) || 0;
             const fallbackTime = createdAt ? new Date(createdAt).toLocaleString('zh-CN', { hour12: false }) : '';
             const time = clampStoredText(item.time || item.date || item.createdAtText || fallbackTime || '', 30);
@@ -18917,15 +18940,15 @@
         function normalizePhoneDeviceWalletProfile(payload = {}) {
             if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
 
-            const pocketBalance = clampWalletBalance(payload.pocketBalance || payload.cashBalance || payload.wechatBalance || payload.balance || 0);
+            const pocketBalance = clampWalletBalance(getFirstDefinedValue(payload.pocketBalance, payload.cashBalance, payload.wechatBalance, payload.balance, 0));
             const banks = (Array.isArray(payload.bankCards) ? payload.bankCards : [])
                 .map(item => normalizePhoneDeviceWalletBankCard(item))
                 .filter(Boolean)
                 .slice(0, 4);
 
             const bankBalance = banks.reduce((sum, item) => sum + clampWalletBalance(item.balance), 0);
-            const totalAssets = clampWalletBalance(payload.totalAssets || payload.totalBalance || (pocketBalance + bankBalance));
-            const monthlySpending = clampWalletBalance(payload.monthlySpending || payload.monthSpend || payload.spending || 0);
+            const totalAssets = clampWalletBalance(getFirstDefinedValue(payload.totalAssets, payload.totalBalance, pocketBalance + bankBalance));
+            const monthlySpending = clampWalletBalance(getFirstDefinedValue(payload.monthlySpending, payload.monthSpend, payload.spending, 0));
             const reserveNote = clampStoredText(payload.reserveNote || payload.assetNote || payload.overview || '', 90);
             const bills = (Array.isArray(payload.bills)
                 ? payload.bills
@@ -20218,7 +20241,7 @@
         }
 
         function renderFriendList() {
-            chatListContainer.innerHTML = '';
+            const nextList = document.createDocumentFragment();
             let shouldPersistFriendList = false;
 
             friendList.forEach(friend => {
@@ -20255,13 +20278,20 @@
                     </div>
                 `;
                 chatItem.dataset.friendName = friend.name;
-                chatListContainer.appendChild(chatItem);
+                nextList.appendChild(chatItem);
                 } catch (error) {
-                    console.warn('渲染好友项失败，已跳过异常数据', friend, error);
-                    shouldPersistFriendList = true;
+                    console.warn('好友预览不可用', error);
+                    if (typeof friend?.name === 'string' && friend.name) {
+                        const item = document.createElement('div');
+                        item.className = 'wc-chat-item';
+                        item.dataset.friendName = friend.name;
+                        item.textContent = friend.name;
+                        nextList.appendChild(item);
+                    }
                 }
             });
 
+            chatListContainer.replaceChildren(nextList);
             if (shouldPersistFriendList) {
                 persistFriendList();
             }
@@ -21969,6 +21999,7 @@
             getChatRenderVisibleCount(friendName, (chatDatabase[friendName] || []).length);
             syncQuotePreview();
             requestAnimationFrame(() => {
+                if (currentChatFriend !== friendName || chatRoom.style.display !== 'flex') return;
                 renderChatHistory();
                 if (typeof savedScrollTop === 'number') {
                     chatScrollView.scrollTop = savedScrollTop;
@@ -23160,7 +23191,6 @@
         }
 
         function renderChatHistory() {
-            chatMsgList.innerHTML = '';
             ensureFriendChatHistory(currentChatFriend);
             let msgs = chatDatabase[currentChatFriend] || [];
             let changed = false;
@@ -23196,8 +23226,23 @@
                     console.warn('渲染单条消息失败，已跳过异常数据', msg, error);
                 }
             });
-            chatMsgList.appendChild(fragment);
+            chatMsgList.replaceChildren(fragment);
             syncMultiSelectUi();
+        }
+
+        // 只回收屏幕上的旧节点；历史记录仍可通过“加载更多”展开。
+        let chatTrimQueued = false;
+        function scheduleChatTrim() {
+            if (chatTrimQueued || chatMsgList.childElementCount <= CHAT_RENDER_RECENT_LIMIT + 40) return;
+            chatTrimQueued = true;
+            const name = currentChatFriend;
+            Promise.resolve().then(() => {
+                chatTrimQueued = false;
+                if (name !== currentChatFriend || isMultiSelectingMessages) return;
+                resetChatRenderVisibleCount(name);
+                delete chatScrollPositions[name];
+                renderChatHistory();
+            });
         }
 
         // 增加 id 支持以便删除临时气泡
@@ -23240,7 +23285,7 @@
             const isPddMealShareMessage = message.type === 'pdd_meal_share';
             const isGiftMessage = message.type === 'gift_item';
             const isRichBubble = Boolean(message.type === 'voice' || message.type === 'photo' || message.isHtml || isTransferMessage || isLocationMessage || isPddMealShareMessage || isGiftMessage);
-            let bubbleContent = message.isHtml ? text : escapeHtml(normalizedText);
+            let bubbleContent = message.isHtml && id?.startsWith('loading-') ? text : escapeHtml(normalizedText);
             if (message.type === 'voice') {
                 bubbleContent = `<div class="msg-media-card"><div class="msg-voice-bubble" title="点击查看文字"><div class="msg-voice-wave"><span></span><span></span><span></span></div><div class="msg-voice-duration">${voiceDuration}''</div></div><div class="msg-voice-transcript">${escapeHtml(normalizedText)}</div></div>`;
             } else if (message.type === 'photo') {
@@ -23256,7 +23301,7 @@
             }
             row.innerHTML = `
                 <div class="msg-select-check"></div>
-                <div class="msg-avatar" style="${avatarMeta.style}">${avatarMeta.text}</div>
+                <div class="msg-avatar"></div>
                 <div class="msg-main">
                     ${shouldShowSenderName ? `<div class="msg-sender-name">${escapeHtml(displayName)}</div>` : ''}
                     ${quoteMarkup}
@@ -23266,11 +23311,18 @@
                     </div>
                 </div>
             `;
+            const avatarNode = row.querySelector('.msg-avatar');
+            avatarNode.style.cssText = avatarMeta.style.replace(/&quot;/g, '"');
+            avatarNode.textContent = avatarMeta.text;
             container.appendChild(row);
+            if (container === chatMsgList && !id) scheduleChatTrim();
         }
 
         function scrollToBottom() {
-            setTimeout(() => { chatScrollView.scrollTop = chatScrollView.scrollHeight; }, 50);
+            const name = currentChatFriend;
+            setTimeout(() => {
+                if (name === currentChatFriend) chatScrollView.scrollTop = chatScrollView.scrollHeight;
+            }, 50);
         }
 
         // 发送玩家消息 (只记录并展示)
@@ -23305,6 +23357,7 @@
 
         // 重回按钮
         document.getElementById('btn-reroll').addEventListener('click', () => {
+            if (pendingChatReplies.has(currentChatFriend)) return;
             ensureFriendChatHistory(currentChatFriend);
             const msgs = chatDatabase[currentChatFriend];
             // 如果存在消息且最后一条是 AI，则删掉整轮 AI 回复再请求
@@ -23326,8 +23379,11 @@
             triggerAIResponse(true); 
         });
 
+        const pendingChatReplies = new Set();
         // 真实调用API
         async function triggerAIResponse(isReroll = false) {
+            const targetName = currentChatFriend;
+            if (!targetName || pendingChatReplies.has(targetName)) return;
             ensureFriendChatHistory(currentChatFriend);
             const msgs = chatDatabase[currentChatFriend];
             // 避免连续触发或者空触发
@@ -23432,15 +23488,20 @@
             }
 
             // 界面上加一个等待动效
-            const loadingId = 'loading-' + Date.now();
+            const loadingId = 'loading-' + createMessageId('ai');
+            const anchorId = msgs[msgs.length - 1].id;
             appendMsgBubble('ai', '<div class="typing-indicator" style="display:flex; gap:2px; font-weight:bold; font-size:20px; line-height:10px;"><span>.</span><span>.</span><span>.</span></div>', loadingId, { role: 'ai', content: '', speakerName: isGroupChat ? '群成员' : '', isHtml: true });
             scrollToBottom();
 
+            pendingChatReplies.add(targetName);
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 120000);
             try {
                 let fetchUrl = url;
                 if(fetchUrl.endsWith('/')) fetchUrl = fetchUrl.slice(0, -1);
 
                 const res = await fetch(`${fetchUrl}/chat/completions`, {
+                    signal: controller.signal,
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -23462,43 +23523,55 @@
                 }
 
                 const data = await res.json();
-                const replyText = data.choices[0].message.content;
+                clearTimeout(timeout);
+                const history = chatDatabase[targetName];
+                if (!history?.length || (anchorId && !history.some(item => item.id === anchorId))) return;
+                const replyText = data?.choices?.[0]?.message?.content;
+                if (typeof replyText !== 'string' || !replyText.trim()) throw new Error('模型未返回有效文字，请重试。');
                 const replyMessages = offlineModeEnabled
                     ? [{ role: 'ai', content: String(replyText || '').trim() }]
                     : isGroupChat
-                    ? normalizeGroupReplyMessages(replyText, friend || { name: currentChatFriend, members: [] })
+                    ? normalizeGroupReplyMessages(replyText, friend || { name: targetName, members: [] })
                     : normalizeAiReplyMessages(replyText).map(message => ({ ...message, role: 'ai' }));
                 const replyTurnId = `ai-turn-${Date.now()}`;
 
                 // 记录并渲染
                 for (const message of replyMessages) {
                     if (message.type === 'transfer_action') {
+                        if (currentChatFriend !== targetName) continue;
                         const handled = await applyAiTransferDecision(message);
                         if (handled) continue;
                     }
-                    chatRenderVisibleCountMap[currentChatFriend] = Math.max(
-                        getChatRenderVisibleCount(currentChatFriend, chatDatabase[currentChatFriend].length),
-                        CHAT_RENDER_RECENT_LIMIT
-                    ) + 1;
                     const record = { ...message, role: 'ai', id: createMessageId('ai'), turnId: replyTurnId };
                     if (record.type === 'transfer') {
                         record.transferStatus = 'pending';
                         record.footerText = '微信转账 · 待收款';
                     }
-                    chatDatabase[currentChatFriend].push(record);
-                    appendMsgBubble('ai', record.content, null, record);
+                    chatDatabase[targetName].push(record);
                 }
                 persistChatDatabase();
-                scrollToBottom();
+                delete chatScrollPositions[targetName];
+                resetChatRenderVisibleCount(targetName);
+                if (currentChatFriend === targetName && chatRoom.style.display === 'flex') {
+                    renderChatHistory();
+                    scrollToBottom();
+                }
                 renderFriendList();
-                await maybeAutoPostCurrentRole(friend || getFriendByName(currentChatFriend));
-                await maybeAutoCommentLatestMoment(friend || getFriendByName(currentChatFriend));
-
             } catch (e) {
                 console.error(e);
-                const loadingNode = document.getElementById(loadingId);
-                if(loadingNode) loadingNode.remove();
-                await showAppDialog({ title: '请求失败', message: `请求回复失败：${e.message}` });
+                const reason = controller.signal.aborted ? '等待回复超时，请重试。' : e.message;
+                if (currentChatFriend === targetName) await showAppDialog({ title: '请求失败', message: `请求回复失败：${reason}` });
+                return;
+            } finally {
+                clearTimeout(timeout);
+                pendingChatReplies.delete(targetName);
+                document.getElementById(loadingId)?.remove();
+            }
+            try {
+                await maybeAutoPostCurrentRole(friend || getFriendByName(targetName));
+                await maybeAutoCommentLatestMoment(friend || getFriendByName(targetName));
+            } catch (error) {
+                console.warn('朋友圈自动更新失败', error);
             }
         }
 
