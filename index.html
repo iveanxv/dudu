@@ -398,8 +398,11 @@
         .phone-device-regen-btn:active {
             transform: scale(0.96);
         }
+        .phone-device-app-shell > .app-content-body {
+            overflow: hidden;
+        }
         .phone-device-page {
-            min-height: 100%;
+            height: 100%;
             padding: 18px 18px 30px;
             display: flex;
             justify-content: center;
@@ -408,6 +411,7 @@
         .phone-device-frame {
             position: relative;
             width: min(414px, calc(100vw - 36px));
+            max-height: 100%;
             aspect-ratio: 414 / 850;
             background-color: #f8f8f8;
             border: 8px solid #d1d1d6;
@@ -426,9 +430,15 @@
             border-radius: 20px;
             z-index: 10;
         }
+        .phone-device-screen > * {
+            flex-shrink: 0;
+        }
         .phone-device-screen {
             width: 100%;
             height: 100%;
+            overflow-y: auto;
+            overscroll-behavior-y: contain;
+            scrollbar-width: none;
             padding: 70px 24px 30px 24px;
             display: flex;
             flex-direction: column;
@@ -7856,11 +7866,14 @@
         .worldbook-binding-scroll {
             max-height: 260px;
             overflow-y: auto;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(17, 17, 17, 0.28) transparent;
             display: flex;
             flex-direction: column;
             gap: 10px;
             padding-right: 2px;
         }
+        .worldbook-binding-scroll > * { flex: none; }
         .worldbook-binding-option {
             display: flex;
             align-items: flex-start;
@@ -7933,20 +7946,15 @@
             padding: 0 10px 10px 38px;
             background: #fcfcfc;
             border-top: 0.5px solid #f0f0f0;
-            max-height: 220px;
-            overflow-y: auto;
-            overscroll-behavior: contain;
-            scrollbar-width: thin;
-            scrollbar-color: rgba(17, 17, 17, 0.28) transparent;
         }
-        .worldbook-binding-category-children::-webkit-scrollbar {
+        .worldbook-binding-scroll::-webkit-scrollbar {
             width: 6px;
         }
-        .worldbook-binding-category-children::-webkit-scrollbar-thumb {
+        .worldbook-binding-scroll::-webkit-scrollbar-thumb {
             background: rgba(17, 17, 17, 0.24);
             border-radius: 999px;
         }
-        .worldbook-binding-category-children::-webkit-scrollbar-track {
+        .worldbook-binding-scroll::-webkit-scrollbar-track {
             background: transparent;
         }
         .worldbook-binding-category-card.collapsed .worldbook-binding-category-children {
@@ -22528,9 +22536,10 @@
                 }
             }
             const voiceBubble = target?.closest('.msg-voice-bubble');
-            if (voiceBubble) {
+            if (voiceBubble && !isMultiSelectingMessages) {
                 event.stopPropagation();
-                voiceBubble.closest('.msg-row')?.classList.toggle('voice-open');
+                const row = voiceBubble.closest('.msg-row');
+                if (row && activeMessageActionRow !== row) row.classList.toggle('voice-open');
                 return;
             }
 
@@ -22561,13 +22570,7 @@
                     return;
                 }
             }
-            const voiceBubble = target?.closest('.msg-voice-bubble');
-            if (voiceBubble) {
-                event.stopPropagation();
-                voiceBubble.closest('.msg-row')?.classList.toggle('voice-open');
-                return;
-            }
-
+            // 轻触语音条会继续产生 click，避免在 touchend 重复切换。
             const actionButton = target?.closest('.msg-action-btn');
             if (actionButton) return;
             if (!isMultiSelectingMessages) return;
